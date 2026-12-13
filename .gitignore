@@ -1,0 +1,27 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+*.res
+
+# Local screenshots & debug artifacts
+/shots/
+
+# Compiled executables & old backups (distributed via GitHub Releases)
+*.exe
+*.old.exe
+*.prev*.exe
+
+# Local analysis & machine-specific notes
+MECHANICS.md
+mechanics.json
+
+# Logs, backups, OS & IDE files
+*.log
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
