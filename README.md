@@ -16,6 +16,9 @@
 
 ## Download (`v1.0.1`)
 
+> [!WARNING]
+> **Known Issue (`v1.0.1`):** Displayed quota percentages and usage figures may still contain inaccurate or erroneous data in this release. Treat quota readouts as approximate while sync and estimation accuracy are being resolved.
+
 | Package | Description | Download |
 |---|---|---|
 | **Windows Installer** *(Recommended)* | Per-user installer (no admin required) with Start Menu shortcut, optional Desktop shortcut, optional Windows startup launch, and clean uninstaller | [`Quota-Watch-for-AI-v1.0.1-win-x64-Setup.exe`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.1/Quota-Watch-for-AI-v1.0.1-win-x64-Setup.exe) |
