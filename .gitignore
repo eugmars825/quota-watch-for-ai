@@ -11,6 +11,7 @@
 # Compiled executables & old backups (distributed via GitHub Releases)
 *.exe
 *.old.exe
+*.running_old.exe
 *.prev*.exe
 
 # Local analysis & machine-specific notes

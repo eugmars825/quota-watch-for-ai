@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::Local;
+use chrono::{Local, Utc};
 use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
 
 use crate::charts::{
@@ -58,8 +58,8 @@ pub struct QuotaWatchApp {
     pub show_inactive: bool,
     pub provider_search: String,
     pub local_scan: LocalScanSummary,
-    pub seconds_since_sync: f64,
-    pub seconds_since_live_sync: f64,
+    pub last_log_scan_unix: i64,
+    pub last_live_sync_unix: i64,
     pub is_loading: bool,
     pub toast: Option<(String, f64)>,
     pub elapsed_secs: f64,
@@ -105,6 +105,8 @@ impl QuotaWatchApp {
         let init_style = settings.status_display_style;
         let init_show_rem = settings.show_remaining_percent;
 
+        let now_unix = Utc::now().timestamp();
+
         Self {
             settings,
             providers,
@@ -116,8 +118,8 @@ impl QuotaWatchApp {
             show_inactive: false,
             provider_search: String::new(),
             local_scan,
-            seconds_since_sync: 0.0,
-            seconds_since_live_sync: 0.0,
+            last_log_scan_unix: now_unix,
+            last_live_sync_unix: 0,
             is_loading: false,
             toast: None,
             elapsed_secs: 0.0,
@@ -179,8 +181,9 @@ impl QuotaWatchApp {
         }
         let msg = format!("{} · Syncing live quotas...", summary.status_text);
         self.local_scan = summary;
-        self.seconds_since_sync = 0.0;
-        self.seconds_since_live_sync = 0.0;
+        let now_unix = Utc::now().timestamp();
+        self.last_log_scan_unix = now_unix;
+        self.last_live_sync_unix = now_unix;
         live_sync::spawn_live_sync(
             Arc::clone(&self.live_store),
             Arc::clone(&self.live_dirty),
@@ -263,62 +266,24 @@ impl QuotaWatchApp {
                 continue;
             }
 
-            let dual_mode = self.settings.window_scope != TaskbarWindowScope::ActiveTab;
-            let Some(w) = (if dual_mode {
-                p.window_5h().or_else(|| p.window_for_range(rng))
-            } else {
-                p.window_for_range(rng)
-            }) else {
+            // Inside Limit cards ALWAYS follow the active top tab (5h / 7d / 30d / All);
+            // `window_scope` (`5h + 7d`) applies only to the Taskbar Bar.
+            let Some(w) = p.window_for_range(rng) else {
                 continue;
             };
-            let w7_opt = if dual_mode { p.window_weekly() } else { None };
             let left = w.left_percent();
             let used = w.used_percent.clamp(0.0, 100.0);
             let pace = w.pace();
-            let metric_top = if let Some(w7) = w7_opt {
-                if self.settings.show_remaining_percent {
-                    format!("5h {:.0}% · 7d {:.0}%", left, w7.left_percent())
-                } else {
-                    format!("5h {:.0}% · 7d {:.0}%", used, w7.used_percent.clamp(0.0, 100.0))
-                }
-            } else if self.settings.show_remaining_percent {
+            let metric_top = if self.settings.show_remaining_percent {
                 format!("{:.0}% left", left)
             } else {
                 format!("{:.0}% used", used)
             };
-            let metric_sub = match self.settings.status_display_style {
-                StatusDisplayStyle::PercentPace => {
-                    let sign = if pace.delta >= 0.0 { "+" } else { "" };
-                    format!("{}{:.0}% pace · {}", sign, pace.delta, lbl)
-                }
-                StatusDisplayStyle::PercentReset => {
-                    format!("Resets in {}", format_compact_duration(w.remaining_seconds))
-                }
-                _ => {
-                    if let Some(w7) = w7_opt {
-                        format!(
-                            "5h {} · 7d {}",
-                            format_compact_duration(w.remaining_seconds),
-                            format_compact_duration(w7.remaining_seconds)
-                        )
-                    } else {
-                        format!("{} · {}", format_tokens(tok), lbl)
-                    }
-                }
-            };
-            let window_label = if w7_opt.is_some() {
-                if self.settings.show_remaining_percent {
-                    "5h & 7d Left".to_string()
-                } else {
-                    "5h & 7d Used".to_string()
-                }
-            } else {
-                w.label.clone()
-            };
+            let metric_sub = format!("{} · {}", format_tokens(tok), lbl);
             let item = PriorityItem {
                 provider_id: p.id,
                 display_name: p.meta().display_name.to_string(),
-                window_label,
+                window_label: w.label.clone(),
                 left_percent: left,
                 reset_sec: w.remaining_seconds,
                 is_active: p.is_active,
@@ -345,26 +310,36 @@ impl QuotaWatchApp {
     pub fn render(&mut self, ctx: &egui::Context) {
         let dt = ctx.input(|i| i.unstable_dt).min(0.2) as f64;
         self.elapsed_secs += dt;
-        self.seconds_since_sync += dt;
-        self.seconds_since_live_sync += dt;
+        let now_unix = Utc::now().timestamp();
 
         // Kick off initial background live quota sync once on startup (skipped in headless screenshot mode)
         if !self.live_started && self.screenshot_path.is_none() {
             self.live_started = true;
+            self.last_live_sync_unix = now_unix;
             live_sync::spawn_live_sync(
                 Arc::clone(&self.live_store),
                 Arc::clone(&self.live_dirty),
                 Some(ctx.clone()),
             );
+            live_sync::ensure_background_poller(
+                Arc::clone(&self.live_store),
+                Arc::clone(&self.live_dirty),
+                ctx.clone(),
+            );
         }
 
-        if self.seconds_since_sync >= self.settings.refresh_interval_sec as f64 {
-            self.seconds_since_sync = 0.0;
+        // Use real wall-clock timestamps so idle 1fps repaints and laptop sleep never delay updates!
+        if now_unix.saturating_sub(self.last_log_scan_unix)
+            >= self.settings.refresh_interval_sec as i64
+        {
+            self.last_log_scan_unix = now_unix;
             let _ = scan_local_logs_and_apply(&mut self.providers, &mut self.settings);
             self.apply_cached_live_quotas();
         }
-        if self.screenshot_path.is_none() && self.seconds_since_live_sync >= 60.0 {
-            self.seconds_since_live_sync = 0.0;
+        if self.screenshot_path.is_none()
+            && now_unix.saturating_sub(self.last_live_sync_unix) >= 60
+        {
+            self.last_live_sync_unix = now_unix;
             live_sync::spawn_live_sync(
                 Arc::clone(&self.live_store),
                 Arc::clone(&self.live_dirty),
@@ -374,7 +349,7 @@ impl QuotaWatchApp {
         if self.live_dirty.swap(false, Ordering::SeqCst) {
             self.apply_cached_live_quotas();
         } else {
-            // Keep live reset countdowns ticking accurately every frame
+            // Keep live reset countdowns ticking accurately every second
             self.apply_cached_live_quotas();
         }
         self.is_loading = live_sync::is_sync_in_flight();
@@ -761,9 +736,8 @@ impl QuotaWatchApp {
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            let rem = (self.settings.refresh_interval_sec as f64 - self.seconds_since_sync)
-                .ceil()
-                .max(1.0) as u64;
+            let elapsed_log = Utc::now().timestamp().saturating_sub(self.last_log_scan_unix);
+            let rem = (self.settings.refresh_interval_sec as i64 - elapsed_log).max(1) as u64;
             let status_txt = if self.is_loading {
                 "Syncing live quotas...".to_string()
             } else {
@@ -1596,30 +1570,6 @@ impl QuotaWatchApp {
                                 .size(10.0)
                                 .color(if it.is_active { pal.status_live } else { pal.text_muted }),
                         );
-                        if self.settings.status_display_style == StatusDisplayStyle::Bar {
-                            ui.add_space(2.0);
-                            let (br, _) = ui.allocate_exact_size(Vec2::new(88.0, 5.0), Sense::hover());
-                            let col = pal.remaining_color(it.left_percent, false);
-                            ui.painter().rect_filled(br, CornerRadius::same(2), pal.bg_pill);
-                            let fw = (br.width() * (fill_pct as f32 / 100.0)).clamp(0.0, br.width());
-                            if fw > 1.0 {
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(br.min, Vec2::new(fw, br.height())),
-                                    CornerRadius::same(2),
-                                    col,
-                                );
-                            }
-                        } else if self.settings.status_display_style == StatusDisplayStyle::Dots {
-                            ui.add_space(2.0);
-                            let (dr, _) = ui.allocate_exact_size(Vec2::new(48.0, 6.0), Sense::hover());
-                            let col = pal.remaining_color(it.left_percent, false);
-                            let lit = ((fill_pct / 100.0) * 5.0).round().clamp(0.0, 5.0) as usize;
-                            for d in 0..5 {
-                                let cx = dr.left() + 3.0 + d as f32 * 9.5;
-                                let dc = if d < lit { col } else { pal.bg_pill };
-                                ui.painter().circle_filled(egui::Pos2::new(cx, dr.center().y), 2.8, dc);
-                            }
-                        }
                     });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1905,7 +1855,7 @@ impl QuotaWatchApp {
     }
 
     fn render_settings_general(&mut self, ui: &mut Ui, pal: &ThemePalette) {
-        ui.label(RichText::new("STATUS DISPLAY STYLE").size(9.5).strong().color(pal.text_muted));
+        ui.label(RichText::new("TASKBAR BAR STYLE").size(9.5).strong().color(pal.text_muted));
         ui.add_space(3.0);
         let mut style_changed = false;
         let row1 = [
@@ -1948,7 +1898,7 @@ impl QuotaWatchApp {
         }
 
         ui.add_space(4.0);
-        ui.label(RichText::new("WINDOWS SHOWN").size(9.5).strong().color(pal.text_muted));
+        ui.label(RichText::new("TASKBAR WINDOWS").size(9.5).strong().color(pal.text_muted));
         ui.add_space(3.0);
         let mut scope = self.settings.window_scope;
         if draw_segmented_control(

@@ -9,29 +9,29 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/eugmars825/quota-watch-for-ai/releases/tag/v1.0.0">Download Windows Release (v1.0.0)</a>
+  <a href="https://github.com/eugmars825/quota-watch-for-ai/releases/tag/v1.0.1">Download Windows Release (v1.0.1)</a>
 </p>
 
 ---
 
-## Download (`v1.0.0`)
+## Download (`v1.0.1`)
 
 | Package | Description | Download |
 |---|---|---|
-| **Windows Installer** *(Recommended)* | Per-user installer (no admin required) with Start Menu shortcut, optional Desktop shortcut, optional Windows startup launch, and clean uninstaller | [`Quota-Watch-for-AI-v1.0.0-win-x64-Setup.exe`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.0/Quota-Watch-for-AI-v1.0.0-win-x64-Setup.exe) |
-| **Portable ZIP** | Extract anywhere and run `Quota Watch for AI.exe` directly | [`Quota-Watch-for-AI-v1.0.0-win-x64-portable.zip`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.0/Quota-Watch-for-AI-v1.0.0-win-x64-portable.zip) |
-| **Standalone EXE** | Single-file executable (~6 MB), zero installation | [`Quota.Watch.for.AI.exe`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.0/Quota.Watch.for.AI.exe) |
-| **Checksums** | SHA-256 verification file for all release artifacts | [`SHA256SUMS.txt`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.0/SHA256SUMS.txt) |
+| **Windows Installer** *(Recommended)* | Per-user installer (no admin required) with Start Menu shortcut, optional Desktop shortcut, optional Windows startup launch, and clean uninstaller | [`Quota-Watch-for-AI-v1.0.1-win-x64-Setup.exe`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.1/Quota-Watch-for-AI-v1.0.1-win-x64-Setup.exe) |
+| **Portable ZIP** | Extract anywhere and run `Quota Watch for AI.exe` directly | [`Quota-Watch-for-AI-v1.0.1-win-x64-portable.zip`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.1/Quota-Watch-for-AI-v1.0.1-win-x64-portable.zip) |
+| **Standalone EXE** | Single-file executable (~6 MB), zero installation | [`Quota.Watch.for.AI.exe`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.1/Quota.Watch.for.AI.exe) |
+| **Checksums** | SHA-256 verification file for all release artifacts | [`SHA256SUMS.txt`](https://github.com/eugmars825/quota-watch-for-ai/releases/download/v1.0.1/SHA256SUMS.txt) |
 
 ---
 
 ## Key Features
 
 - **26 Built-In AI Providers**: Search, filter, enable/disable, and pin any of the 26 supported AI IDEs, coding agents, and cloud APIs in **Settings → Providers**, each with custom monochrome icons and brand colors, plus optional 24h active-tool auto-detection.
-- **Live Server-Side Quota Sync**: Non-blocking parallel background sync for **Antigravity** (via local `agy usage --json`) and **Claude Code** (via `https://api.anthropic.com/api/oauth/usage` using existing local `~/.claude/.credentials.json` over native WinHTTP), refreshing real 5-hour and 7-day utilization percentages and reset countdowns.
+- **Live Server-Side Quota Sync**: Non-blocking parallel background sync with an independent 60-second wall-clock poller (continues syncing while hidden on the taskbar or after laptop sleep/wake), per-provider in-flight guards with 45-second stale-lock recovery, a 25-second `agy` subprocess timeout, and direct `%LOCALAPPDATA%\agy\bin\agy.exe` path detection for **Antigravity** (`agy usage --json`) and **Claude Code** (`https://api.anthropic.com/api/oauth/usage` using existing local `~/.claude/.credentials.json` over native WinHTTP).
 - **Local Log Scanning & Token Analytics**: Scans local logs for **Antigravity** (`~/.gemini/antigravity/brain`, `~/.gemini/antigravity-cli/brain`), **Claude Code** (`~/.claude/projects`), **Codex** (`~/.codex/sessions`), and **Gemini CLI** (`~/.gemini/tmp`) to compute 5h / 24h / 7d / 30d / All-time token counts, cache hit rates, API-equivalent cost estimates, top models, and top sessions (with resume commands).
 - **Native Windows 11 Taskbar Bar**: Borderless rounded pill overlay (`Quota Watch Bar`) anchored above `Shell_TrayWnd` with Win32 owner detachment, z-order watchdog, automatic hiding during fullscreen foreground apps, and click-to-toggle main window.
-- **Customizable Readouts & Dual Windows**: 6 status display styles (`Percent`, `Ring`, `Bar`, `Dots`, `% + Pace`, `% + Reset`), 3 window scopes (`Active Tab`, simultaneous `5h + 7d`, and `5h + 7d + Pool`), and `% left` / `% used` display mode.
+- **Customizable Taskbar Readouts & Dual Windows**: 6 **Taskbar Bar Style** options (`Percent`, `Ring`, `Bar`, `Dots`, `% + Pace`, `% + Reset`), 3 **Taskbar Windows** scopes (`Active Tab`, simultaneous `5h + 7d`, and `5h + 7d + Pool`) scoped strictly to the Windows 11 Taskbar Bar (while inside Limit cards always follow the active top tab: `5h`, `7d`, `30d`, `All`), and `% left` / `% used` display mode.
 - **Pace Forecasting, Charts & Alerts**: Burn-rate projections with confidence bands, `Week vs Usual` / `5hr vs Usual` / `Pace` charts, `7d` / `30d` / `182d` daily usage trend and heatmap grid, weighted **Best now** headroom recommendation, and 70% / 90% threshold & weekly under-use alerts.
 - **Adaptive WCAG AA Themes & Compact Mode**: `Transparent`, `Flashy Glass`, and `Color` styles, 6 theme swatches (`Obsidian`, `Warm Sand`, `Midnight`, `Light Frost`, `Emerald`, `Crimson`), adjustable opacity, compact flyout (`360×560`) or full desktop view (`980×720`), and custom embedded Windows `.ico` + runtime window icon.
 

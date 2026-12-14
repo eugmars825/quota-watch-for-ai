@@ -1,11 +1,13 @@
 //! Non-blocking live quota sync for Claude (Anthropic OAuth usage API) and Antigravity (`agy usage --json`).
-//! Overrides estimated 5h/7d percentages and reset countdowns with real server-side figures
-//! while preserving local log token counts, daily usage bars, and API-equivalent costs.
+//! Uses independent in-flight guards and hard subprocess timeouts so a slow or dropped network
+//! call can never freeze the UI or stall future background syncs.
 
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -34,7 +36,12 @@ pub struct LiveQuotaStore {
     pub antigravity: Option<LiveProviderReading>,
 }
 
-static SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static CLAUDE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static AGY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static CLAUDE_STARTED_UNIX: AtomicI64 = AtomicI64::new(0);
+static AGY_STARTED_UNIX: AtomicI64 = AtomicI64::new(0);
+static POLLER_STARTED: AtomicBool = AtomicBool::new(false);
+static LAST_POLL_UNIX: AtomicI64 = AtomicI64::new(0);
 
 fn cache_file_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
@@ -64,22 +71,33 @@ fn save_cached_live_quotas(store: &LiveQuotaStore) {
     }
 }
 
-/// Spawns a non-blocking background thread to refresh live quotas from Claude and Antigravity.
+/// Spawns non-blocking background workers for Claude (~1s) and Antigravity (~8-12s) independently.
+/// Includes automatic stale-lock recovery (45s) and hard subprocess timeouts (25s).
 pub fn spawn_live_sync(
     shared_store: Arc<Mutex<LiveQuotaStore>>,
     dirty_flag: Arc<AtomicBool>,
     ctx_opt: Option<egui::Context>,
 ) {
-    if SYNC_IN_FLIGHT.swap(true, Ordering::SeqCst) {
-        return;
+    let now = Utc::now().timestamp();
+
+    // Stale-lock safety reset in case an OS sleep interrupted a worker
+    if CLAUDE_IN_FLIGHT.load(Ordering::Relaxed)
+        && now.saturating_sub(CLAUDE_STARTED_UNIX.load(Ordering::Relaxed)) > 45
+    {
+        CLAUDE_IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+    if AGY_IN_FLIGHT.load(Ordering::Relaxed)
+        && now.saturating_sub(AGY_STARTED_UNIX.load(Ordering::Relaxed)) > 45
+    {
+        AGY_IN_FLIGHT.store(false, Ordering::SeqCst);
     }
 
-    std::thread::spawn(move || {
-        // Fetch Claude (~1s) and Antigravity (~8-12s) in parallel so Claude updates almost immediately!
+    if !CLAUDE_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        CLAUDE_STARTED_UNIX.store(now, Ordering::Relaxed);
         let store_c = Arc::clone(&shared_store);
         let dirty_c = Arc::clone(&dirty_flag);
         let ctx_c = ctx_opt.clone();
-        let h_claude = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             if let Some(reading) = fetch_claude_live_quota() {
                 if let Ok(mut guard) = store_c.lock() {
                     guard.claude = Some(reading);
@@ -90,12 +108,16 @@ pub fn spawn_live_sync(
                     ctx.request_repaint();
                 }
             }
+            CLAUDE_IN_FLIGHT.store(false, Ordering::SeqCst);
         });
+    }
 
+    if !AGY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        AGY_STARTED_UNIX.store(now, Ordering::Relaxed);
         let store_a = Arc::clone(&shared_store);
         let dirty_a = Arc::clone(&dirty_flag);
-        let ctx_a = ctx_opt.clone();
-        let h_agy = std::thread::spawn(move || {
+        let ctx_a = ctx_opt;
+        std::thread::spawn(move || {
             if let Some(reading) = fetch_antigravity_live_quota() {
                 if let Ok(mut guard) = store_a.lock() {
                     guard.antigravity = Some(reading);
@@ -106,20 +128,47 @@ pub fn spawn_live_sync(
                     ctx.request_repaint();
                 }
             }
+            AGY_IN_FLIGHT.store(false, Ordering::SeqCst);
         });
-
-        let _ = h_claude.join();
-        let _ = h_agy.join();
-        SYNC_IN_FLIGHT.store(false, Ordering::SeqCst);
-    });
+    }
 }
 
 pub fn is_sync_in_flight() -> bool {
-    SYNC_IN_FLIGHT.load(Ordering::Relaxed)
+    CLAUDE_IN_FLIGHT.load(Ordering::Relaxed) || AGY_IN_FLIGHT.load(Ordering::Relaxed)
+}
+
+/// Starts an independent wall-clock background poller so live quotas keep syncing every 60s
+/// even when the main window is closed/hidden on the taskbar or right after laptop sleep/wake.
+pub fn ensure_background_poller(
+    shared_store: Arc<Mutex<LiveQuotaStore>>,
+    dirty_flag: Arc<AtomicBool>,
+    ctx: egui::Context,
+) {
+    if POLLER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    LAST_POLL_UNIX.store(Utc::now().timestamp(), Ordering::Relaxed);
+    let bar_vp_id = egui::ViewportId::from_hash_of("quota_watch_taskbar_bar");
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(10));
+        let now = Utc::now().timestamp();
+        let last = LAST_POLL_UNIX.load(Ordering::Relaxed);
+        if now.saturating_sub(last) >= 60 {
+            LAST_POLL_UNIX.store(now, Ordering::Relaxed);
+            spawn_live_sync(
+                Arc::clone(&shared_store),
+                Arc::clone(&dirty_flag),
+                Some(ctx.clone()),
+            );
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            ctx.request_repaint_of(bar_vp_id);
+        }
+    });
 }
 
 /// Applies live server readings (if fresh within 45 min) onto `ProviderState` windows,
 /// keeping the reset countdowns ticking smoothly every second.
+/// If a reading is stale or unavailable, marks the provider honestly as a local estimate.
 pub fn apply_live_quotas_to_providers(providers: &mut [ProviderState], store: &LiveQuotaStore) {
     let now_unix = Utc::now().timestamp();
     let stale_limit = 45 * 60; // 45 minutes
@@ -131,9 +180,15 @@ pub fn apply_live_quotas_to_providers(providers: &mut [ProviderState], store: &L
             _ => None,
         };
         let Some(r) = reading else {
+            if p.plan_label.starts_with("Live") {
+                p.plan_label = "Local logs".to_string();
+            }
             continue;
         };
         if now_unix.saturating_sub(r.fetched_at_unix) > stale_limit {
+            if p.plan_label.starts_with("Live") {
+                p.plan_label = "Syncing...".to_string();
+            }
             continue;
         }
 
@@ -172,42 +227,88 @@ fn parse_iso_timestamp(s: &str) -> Option<i64> {
         .map(|dt| dt.timestamp())
 }
 
+fn run_command_with_timeout(exe: &PathBuf, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout_pipe = child.stdout.take()?;
+
+    // Read stdout on a helper thread so a full pipe buffer can never deadlock `try_wait`
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let bytes = reader.join().unwrap_or_default();
+                if status.success() {
+                    return String::from_utf8(bytes).ok();
+                }
+                return None;
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = reader.join();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 /// Fetches live Antigravity quota via the official `agy usage --json` CLI command.
 pub fn fetch_antigravity_live_quota() -> Option<LiveProviderReading> {
-    let mut candidates: Vec<PathBuf> = vec![PathBuf::from("agy")];
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let l = PathBuf::from(local);
+        candidates.push(l.join("agy").join("bin").join("agy.exe"));
+        candidates.push(l.join("Antigravity").join("bin").join("agy.exe"));
+    }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         let h = PathBuf::from(home);
         candidates.push(h.join(".gemini").join("antigravity-cli").join("bin").join("agy.exe"));
         candidates.push(h.join(".gemini").join("antigravity").join("bin").join("agy.exe"));
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let l = PathBuf::from(local);
-        candidates.push(l.join("Antigravity").join("bin").join("agy.exe"));
-    }
+    candidates.push(PathBuf::from("agy"));
 
     let mut output_str = None;
     for exe in candidates {
-        let mut cmd = Command::new(&exe);
-        cmd.args(["usage", "--json"]);
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
+        // Skip explicit paths that don't exist on disk so we don't waste spawn attempts
+        if exe.components().count() > 1 && !exe.exists() {
+            continue;
         }
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                let s = String::from_utf8_lossy(&out.stdout).to_string();
-                if s.contains("remaining_fraction") || s.contains("\"groups\"") {
-                    output_str = Some(s);
-                    break;
-                }
+        if let Some(s) = run_command_with_timeout(&exe, &["usage", "--json"], Duration::from_secs(25))
+        {
+            if s.contains("remaining_fraction") || s.contains("\"groups\"") {
+                output_str = Some(s);
+                break;
             }
         }
     }
 
     let raw = output_str?;
-    // `agy usage --json` may print a leading line (e.g., "Duration: 12s") before the JSON object
     let json_start = raw.find('{')?;
     let val: Value = serde_json::from_str(&raw[json_start..]).ok()?;
     let groups = val
@@ -216,7 +317,6 @@ pub fn fetch_antigravity_live_quota() -> Option<LiveProviderReading> {
         .and_then(|d| d.get("groups"))
         .and_then(|g| g.as_array())?;
 
-    // Prefer the primary "Gemini Models" group (or whichever group has the lowest remaining fraction)
     let mut best_5h: Option<LiveWindowReading> = None;
     let mut best_7d: Option<LiveWindowReading> = None;
 
