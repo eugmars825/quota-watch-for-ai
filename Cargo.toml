@@ -2,6 +2,7 @@
 name = "quota_watch"
 version = "1.0.1"
 edition = "2021"
+license-file = "LICENSE"
 
 [dependencies]
 eframe = "0.31"

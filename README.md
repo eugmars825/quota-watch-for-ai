@@ -125,3 +125,11 @@ Pass `-SkipBuild` if `Quota Watch for AI.exe` is already built and you only want
 | `installer/quota-watch-for-ai.iss` | Inno Setup 6 Windows installer definition |
 | `scripts/package-release.ps1` | Release packager for Portable ZIP, Windows `Setup.exe`, and `SHA256SUMS.txt` |
 | `assets/` | App logo (`quota_watch_logo.png` and multi-resolution `quota_watch_logo.ico`) |
+
+## License
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
+Licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE): MIT-style terms for everyone except Anthropic, PBC and its affiliates, crawlers, and training/evaluation pipelines. MITNC-1.0 is source-available, not OSI Open Source.
+
+Third-party dependencies, data sources, and assets remain under their own terms; this license covers the original work in this repository.
