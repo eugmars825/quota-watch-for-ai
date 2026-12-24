@@ -14,6 +14,22 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="assets/screenshot-dashboard.png" alt="Quota Watch for AI Desktop Dashboard" width="880" />
+  <br />
+  <em>Main desktop view — 5h &amp; 7d Quota &amp; Pace Forecast, Week vs Usual curve, 7-day Daily Usage bars, top-tab Limit cards, and live Windows 11 Taskbar Bar preview (<code>5h + 7d</code>).</em>
+</p>
+
+<p align="center">
+  <img src="assets/screenshot-providers.png" alt="Quota Watch for AI Supported Providers" width="320" />
+  <br />
+  <em>Settings &rarr; Providers — Search, toggle, and pin all 26 built-in AI providers (IDEs, coding agents, and cloud APIs) with 24-hour active-tool detection.</em>
+</p>
+
+---
+
 ## Download (`v1.0.1`)
 
 > [!WARNING]
@@ -124,7 +140,7 @@ Pass `-SkipBuild` if `Quota Watch for AI.exe` is already built and you only want
 | `build.rs` | Zero-dependency Windows `.res` icon embedder |
 | `installer/quota-watch-for-ai.iss` | Inno Setup 6 Windows installer definition |
 | `scripts/package-release.ps1` | Release packager for Portable ZIP, Windows `Setup.exe`, and `SHA256SUMS.txt` |
-| `assets/` | App logo (`quota_watch_logo.png` and multi-resolution `quota_watch_logo.ico`) |
+| `assets/` | App logo (`quota_watch_logo.png`, `quota_watch_logo.ico`) and README screenshots (`screenshot-dashboard.png`, `screenshot-providers.png`) |
 
 ## License
 
